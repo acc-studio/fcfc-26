@@ -29,13 +29,14 @@ const remember = (id: number): boolean => {
   return true;
 };
 
-// Optional allowlist: restrict the bot to specific chats (e.g. the FCFC group).
-// Empty/unset ⇒ act in any chat it's added to (the webhook secret still gates
-// who can call the endpoint at all).
-function chatAllowed(chatId: number): boolean {
+// Private chats (DMs) are always allowed. For groups, an optional allowlist
+// (TG_ALLOWED_CHAT_IDS, comma-separated) restricts which groups the bot acts
+// in; empty/unset ⇒ any group. The webhook secret still gates the endpoint.
+function chatAllowed(chat: { id: number; type?: string }): boolean {
+  if (chat.type === 'private') return true;
   const raw = process.env.TG_ALLOWED_CHAT_IDS?.trim();
   if (!raw) return true;
-  return raw.split(',').map((s) => s.trim()).includes(String(chatId));
+  return raw.split(',').map((s) => s.trim()).includes(String(chat.id));
 }
 
 async function signalFailure(chatId: number, messageId: number, emoji: string, text: string): Promise<void> {
@@ -95,12 +96,12 @@ export async function POST(req: Request): Promise<Response> {
       typeof update.update_id === 'number' &&
       remember(update.update_id) &&
       !message.from?.is_bot &&
-      chatAllowed(message.chat.id) &&
+      chatAllowed(message.chat) &&
       links.length > 0;
 
     console.log(
-      `[tg] update=${update.update_id} chat=${message.chat.id} from_bot=${!!message.from?.is_bot} ` +
-      `allowed=${chatAllowed(message.chat.id)} text=${JSON.stringify((message.text ?? message.caption ?? '').slice(0, 80))} ` +
+      `[tg] update=${update.update_id} chat=${message.chat.id} type=${message.chat.type} from_bot=${!!message.from?.is_bot} ` +
+      `allowed=${chatAllowed(message.chat)} text=${JSON.stringify((message.text ?? message.caption ?? '').slice(0, 80))} ` +
       `links=${links.length} -> ${actionable ? 'convert' : 'skip'}`,
     );
 

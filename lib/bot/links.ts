@@ -24,7 +24,7 @@ export interface TgEntity {
 }
 export interface TgMessage {
   message_id: number;
-  chat: { id: number };
+  chat: { id: number; type?: string };
   text?: string;
   caption?: string;
   entities?: TgEntity[];
