@@ -89,16 +89,24 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const message = update.message;
-  const isActionable =
-    typeof update.update_id === 'number' &&
-    remember(update.update_id) &&
-    message &&
-    !message.from?.is_bot &&
-    chatAllowed(message.chat.id) &&
-    extractLinks(message).length > 0;
+  if (message) {
+    const links = extractLinks(message);
+    const actionable =
+      typeof update.update_id === 'number' &&
+      remember(update.update_id) &&
+      !message.from?.is_bot &&
+      chatAllowed(message.chat.id) &&
+      links.length > 0;
 
-  // Always ack fast; do the heavy lifting after the response is sent.
-  if (isActionable) after(handleMessage(message));
+    console.log(
+      `[tg] update=${update.update_id} chat=${message.chat.id} from_bot=${!!message.from?.is_bot} ` +
+      `allowed=${chatAllowed(message.chat.id)} text=${JSON.stringify((message.text ?? message.caption ?? '').slice(0, 80))} ` +
+      `links=${links.length} -> ${actionable ? 'convert' : 'skip'}`,
+    );
+
+    // Always ack fast; do the heavy lifting after the response is sent.
+    if (actionable) after(handleMessage(message));
+  }
 
   return new Response('ok');
 }
