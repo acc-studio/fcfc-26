@@ -111,7 +111,23 @@ export async function POST(req: Request): Promise<Response> {
   return new Response('ok');
 }
 
-// Lightweight health check for manual verification (Telegram only ever POSTs).
-export function GET(): Response {
-  return Response.json({ ok: true, bot: 'media-converter' });
+// Lightweight health check + secret-gated, download-only diagnostics.
+//   ?probe=<secret>&url=<url>  -> run download() and report the outcome
+export async function GET(req: Request): Promise<Response> {
+  const u = new URL(req.url);
+  const probe = u.searchParams.get('probe');
+  const target = u.searchParams.get('url');
+  if (!process.env.TELEGRAM_WEBHOOK_SECRET || probe !== process.env.TELEGRAM_WEBHOOK_SECRET || !target) {
+    return Response.json({ ok: true, bot: 'media-converter' });
+  }
+  try {
+    const res = await download(target);
+    const out = res.ok
+      ? { ok: true, items: res.items.map((i) => ({ kind: i.kind })) }
+      : { ok: false, reason: res.reason, detail: res.detail };
+    await cleanup(res.dir);
+    return Response.json(out);
+  } catch (e) {
+    return Response.json({ threw: (e as Error).message });
+  }
 }
