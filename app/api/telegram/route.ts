@@ -157,6 +157,10 @@ export async function GET(req: Request): Promise<Response> {
       diag.download = res.ok
         ? { ok: true, items: res.items.map((i) => ({ kind: i.kind, path: i.path })) }
         : { ok: false, reason: res.reason, detail: res.detail };
+      const postTo = url.searchParams.get('post');
+      if (res.ok && postTo) {
+        diag.posted = await postMedia(Number(postTo), 0, res.items);
+      }
       await cleanup(res.dir);
     } catch (e) {
       diag.download = { threw: (e as Error).message, stack: (e as Error).stack?.split('\n').slice(0, 4) };
