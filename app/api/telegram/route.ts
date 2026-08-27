@@ -112,7 +112,49 @@ export async function POST(req: Request): Promise<Response> {
   return new Response('ok');
 }
 
-// Lightweight health check for manual verification (Telegram only ever POSTs).
-export function GET(): Response {
-  return Response.json({ ok: true, bot: 'media-converter' });
+// Lightweight health check + secret-gated diagnostics (Telegram only POSTs).
+//   ?probe=<secret>            -> tool paths / existence / yt-dlp --version
+//   ?probe=<secret>&url=<url>  -> also run a synchronous download and report it
+export async function GET(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const probe = url.searchParams.get('probe');
+  if (!process.env.TELEGRAM_WEBHOOK_SECRET || probe !== process.env.TELEGRAM_WEBHOOK_SECRET) {
+    return Response.json({ ok: true, bot: 'media-converter' });
+  }
+
+  const { existsSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const path = (await import('node:path')).default;
+  const ffmpegPath = (await import('ffmpeg-static')).default;
+
+  const ytdlp = process.env.YTDLP_PATH
+    ?? path.join(process.cwd(), 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+
+  const diag: Record<string, unknown> = {
+    platform: process.platform,
+    cwd: process.cwd(),
+    ytdlp: { path: ytdlp, exists: existsSync(ytdlp) },
+    ffmpeg: { path: ffmpegPath, exists: ffmpegPath ? existsSync(ffmpegPath) : false },
+  };
+  try {
+    const v = spawnSync(ytdlp, ['--version'], { encoding: 'utf8', timeout: 15000 });
+    diag.ytdlpVersion = { status: v.status, stdout: (v.stdout || '').trim(), stderr: (v.stderr || '').trim().slice(-300), error: v.error?.message };
+  } catch (e) {
+    diag.ytdlpVersion = { threw: (e as Error).message };
+  }
+
+  const target = url.searchParams.get('url');
+  if (target) {
+    try {
+      const res = await download(target);
+      diag.download = res.ok
+        ? { ok: true, items: res.items.map((i) => ({ kind: i.kind, path: i.path })) }
+        : { ok: false, reason: res.reason, detail: res.detail };
+      await cleanup(res.dir);
+    } catch (e) {
+      diag.download = { threw: (e as Error).message, stack: (e as Error).stack?.split('\n').slice(0, 4) };
+    }
+  }
+
+  return Response.json(diag);
 }
