@@ -45,21 +45,14 @@ describe('extractLinks — platform recognition', () => {
     expect(links.map(l => l.platform)).toEqual(['twitter', 'twitter']);
   });
 
-  it('recognizes YouTube watch, youtu.be, shorts, and m.youtube', () => {
-    const links = extractLinks(msg({
+  it('ignores YouTube links (unsupported — YouTube blocks datacenter IPs)', () => {
+    expect(extractLinks(msg({
       text: [
         'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
         'https://youtu.be/dQw4w9WgXcQ',
         'https://www.youtube.com/shorts/abc123',
-        'https://m.youtube.com/watch?v=xyz',
       ].join(' '),
-    }));
-    expect(links.map(l => l.platform)).toEqual(['youtube', 'youtube', 'youtube', 'youtube']);
-  });
-
-  it('does not treat a YouTube channel or home as media', () => {
-    expect(extractLinks(msg({ text: 'https://www.youtube.com/@SomeChannel and https://youtube.com/' })))
-      .toEqual([]);
+    }))).toEqual([]);
   });
 });
 

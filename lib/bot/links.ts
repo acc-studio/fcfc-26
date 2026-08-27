@@ -3,7 +3,7 @@
 // hidden behind text_link entities), classified by platform, de-duplicated and
 // capped. No I/O — this is the unit-tested core the webhook builds on.
 
-export type Platform = 'instagram' | 'reddit' | 'tiktok' | 'twitter' | 'youtube';
+export type Platform = 'instagram' | 'reddit' | 'tiktok' | 'twitter';
 
 export interface DetectedLink {
   platform: Platform;
@@ -78,14 +78,9 @@ function classify(u: URL): Platform | null {
     return /\/status\//.test(path) ? 'twitter' : null;
   }
 
-  // youtu.be short links: any non-root path is a video id.
-  if (host === 'youtu.be') return path.length > 1 ? 'youtube' : null;
-  // youtube.com + subdomains (m./music.): a watch page, short, live, or embed —
-  // not a channel (/@handle), the home page, playlists, or search.
-  if (hostIs(host, 'youtube.com')) {
-    if (path === '/watch' || /^\/(shorts|live|embed)\//.test(path)) return 'youtube';
-    return null;
-  }
+  // YouTube is intentionally unsupported: it hard-blocks Vercel's datacenter
+  // IPs (bot-check without cookies, PO-token wall with them), so links are
+  // ignored rather than always failing.
 
   return null;
 }
