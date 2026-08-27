@@ -54,6 +54,18 @@ export function react(chatId: number, messageId: number, emoji: string): Promise
   });
 }
 
+/**
+ * React with the first emoji Telegram accepts. Telegram only allows a fixed set
+ * of reaction emojis, so callers pass a preferred emoji plus a known-allowed
+ * fallback (e.g. ['❗','🤨'] — ❗ works if the group permits it, 🤨 otherwise).
+ */
+export async function reactAny(chatId: number, messageId: number, emojis: string[]): Promise<boolean> {
+  for (const emoji of emojis) {
+    if (await react(chatId, messageId, emoji)) return true;
+  }
+  return false;
+}
+
 export function sendText(chatId: number, text: string, replyTo?: number): Promise<boolean> {
   return postJson('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...replyField(replyTo) });
 }

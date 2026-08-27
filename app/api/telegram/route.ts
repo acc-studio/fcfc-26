@@ -9,16 +9,17 @@
 import { after } from 'next/server';
 import { extractLinks, type TgMessage } from '@/lib/bot/links';
 import { download, cleanup } from '@/lib/bot/ytdlp';
-import { postMedia, react, sendText } from '@/lib/bot/telegram-media';
+import { postMedia, react, reactAny } from '@/lib/bot/telegram-media';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-// A too-large or unsupported link is an expected, low-noise outcome: a quiet
-// shrug reaction (must be from Telegram's allowed reaction set). A genuine
-// error (auth/cookies, or anything unexpected) gets a prominent text reply so
-// it's actionable — ❗ isn't a valid reaction, so it can only live in text.
+// Feedback is emoji reactions only (no chat text). A too-large or unsupported
+// link is expected and low-noise → a shrug. A genuine error (auth/cookies, or
+// anything unexpected) → an exclamation; ❗ isn't in Telegram's allowed
+// reaction set in every group, so fall back to 🤨 when it's rejected.
 const REACT_QUIET = '🤷';
+const REACT_ERROR = ['❗', '🤨'];
 
 // In-memory de-dupe of update_ids. We ack 200 unconditionally so Telegram won't
 // retry, but a rare double-delivery to two warm instances is still cheap to
@@ -46,7 +47,7 @@ async function convertOne(chatId: number, messageId: number, url: string): Promi
   try {
     if (res.ok) {
       const posted = await postMedia(chatId, messageId, res.items);
-      if (!posted) await sendText(chatId, '❗ Got the media but Telegram rejected the upload.', messageId);
+      if (!posted) await reactAny(chatId, messageId, REACT_ERROR);
       return;
     }
     switch (res.reason) {
@@ -54,11 +55,8 @@ async function convertOne(chatId: number, messageId: number, url: string): Promi
       case 'unsupported':
         await react(chatId, messageId, REACT_QUIET);
         break;
-      case 'auth':
-        await sendText(chatId, '❗ Could not fetch this — the site needs a fresh login (my cookies may have expired).', messageId);
-        break;
-      default:
-        await sendText(chatId, '❗ Could not fetch media from that link.', messageId);
+      default: // 'auth' | 'error'
+        await reactAny(chatId, messageId, REACT_ERROR);
     }
   } finally {
     await cleanup(res.dir);
