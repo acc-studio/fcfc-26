@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, copyFile, chmod, readdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
@@ -35,32 +36,61 @@ export interface DownloadFail {
 }
 export type DownloadResult = DownloadOk | DownloadFail;
 
+const YTDLP_NAME = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+const FFMPEG_NAME = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+
 // Resolve the bundled yt-dlp binary: an explicit override, else ./bin next to
 // the deployed function.
 function ytdlpSource(): string {
-  if (process.env.YTDLP_PATH) return process.env.YTDLP_PATH;
-  const name = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
-  return path.join(process.cwd(), 'bin', name);
+  return process.env.YTDLP_PATH ?? path.join(process.cwd(), 'bin', YTDLP_NAME);
+}
+
+// Resolve ffmpeg from the first candidate that actually exists on disk. The
+// ffmpeg-static package's exported path is unreliable under Next's bundling
+// (it points at a /ROOT/... path that isn't there at runtime), so we also probe
+// the real traced location under the deployed function and ./bin. Returns null
+// when ffmpeg genuinely can't be found — callers degrade instead of failing.
+function ffmpegSource(): string | null {
+  const candidates = [
+    process.env.FFMPEG_PATH,
+    ffmpegPath ?? undefined,
+    path.join(process.cwd(), 'node_modules', 'ffmpeg-static', FFMPEG_NAME),
+    path.join(process.cwd(), 'bin', FFMPEG_NAME),
+  ].filter((c): c is string => Boolean(c));
+  return candidates.find((c) => existsSync(c)) ?? null;
 }
 
 // Prepared, guaranteed-executable tool paths — computed once per warm instance.
-let toolsPromise: Promise<{ ytdlp: string; ffmpeg: string }> | null = null;
+// ffmpeg may be null; yt-dlp still handles single-file media (most reels/clips)
+// without it, only losing the ability to mux separate audio/video (e.g. Reddit).
+let toolsPromise: Promise<{ ytdlp: string; ffmpeg: string | null }> | null = null;
 function prepareTools() {
   return (toolsPromise ??= (async () => {
-    if (!ffmpegPath) throw new Error('ffmpeg-static did not resolve a binary path');
+    const ffSrc = ffmpegSource();
     // Windows (local dev): binaries are already runnable in place.
     if (process.platform === 'win32') {
-      return { ytdlp: ytdlpSource(), ffmpeg: ffmpegPath };
+      return { ytdlp: ytdlpSource(), ffmpeg: ffSrc };
     }
     // Linux/macOS: copy into the temp dir and mark executable.
     const binDir = path.join(os.tmpdir(), 'bot-bin');
     await mkdir(binDir, { recursive: true });
     const ytdlp = path.join(binDir, 'yt-dlp');
-    const ffmpeg = path.join(binDir, 'ffmpeg');
     await copyFile(ytdlpSource(), ytdlp);
-    await copyFile(ffmpegPath, ffmpeg);
     await chmod(ytdlp, 0o755);
-    await chmod(ffmpeg, 0o755);
+
+    let ffmpeg: string | null = null;
+    if (ffSrc) {
+      try {
+        const out = path.join(binDir, 'ffmpeg');
+        await copyFile(ffSrc, out);
+        await chmod(out, 0o755);
+        ffmpeg = out;
+      } catch (e) {
+        console.warn('ffmpeg prepare failed, continuing without muxing:', (e as Error).message);
+      }
+    } else {
+      console.warn('ffmpeg not found in any candidate path; muxing disabled');
+    }
     return { ytdlp, ffmpeg };
   })());
 }
@@ -112,9 +142,9 @@ export async function download(url: string): Promise<DownloadResult> {
     // when a platform only offers webm — just take the best available.
     '-S', 'ext:mp4:m4a,res,br',
     '--merge-output-format', 'mp4',
-    '--ffmpeg-location', ffmpeg,
     '--restrict-filenames',
     '--retries', '3', '--socket-timeout', '20',
+    ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
     ...(cookies ? ['--cookies', cookies] : []),
   ];
 

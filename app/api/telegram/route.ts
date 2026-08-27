@@ -130,11 +130,18 @@ export async function GET(req: Request): Promise<Response> {
   const ytdlp = process.env.YTDLP_PATH
     ?? path.join(process.cwd(), 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
+  const ffmpegCandidates = [
+    process.env.FFMPEG_PATH,
+    ffmpegPath ?? undefined,
+    path.join(process.cwd(), 'node_modules', 'ffmpeg-static', 'ffmpeg'),
+    path.join(process.cwd(), 'bin', 'ffmpeg'),
+  ].filter((c): c is string => Boolean(c)).map((c) => ({ path: c, exists: existsSync(c) }));
+
   const diag: Record<string, unknown> = {
     platform: process.platform,
     cwd: process.cwd(),
     ytdlp: { path: ytdlp, exists: existsSync(ytdlp) },
-    ffmpeg: { path: ffmpegPath, exists: ffmpegPath ? existsSync(ffmpegPath) : false },
+    ffmpegCandidates,
   };
   try {
     const v = spawnSync(ytdlp, ['--version'], { encoding: 'utf8', timeout: 15000 });
