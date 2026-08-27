@@ -100,10 +100,13 @@ function prepareTools() {
 let cookiesPromise: Promise<string | null> | null = null;
 function prepareCookies() {
   return (cookiesPromise ??= (async () => {
-    const raw = process.env.YTDLP_COOKIES;
-    if (!raw) return null;
+    const val = process.env.YTDLP_COOKIES;
+    if (!val) return null;
+    // Accept either a raw Netscape cookie jar (has tabs/newlines) or, to fit
+    // Vercel's env-var size limit cleanly, a base64-encoded one.
+    const content = /[\n\t]/.test(val) ? val : Buffer.from(val, 'base64').toString('utf8');
     const file = path.join(os.tmpdir(), 'bot-cookies.txt');
-    await writeFile(file, raw, 'utf8');
+    await writeFile(file, content, 'utf8');
     return file;
   })());
 }
