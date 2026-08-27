@@ -100,8 +100,7 @@ export async function POST(req: Request): Promise<Response> {
       links.length > 0;
 
     console.log(
-      `[tg] update=${update.update_id} chat=${message.chat.id} type=${message.chat.type} from_bot=${!!message.from?.is_bot} ` +
-      `allowed=${chatAllowed(message.chat)} text=${JSON.stringify((message.text ?? message.caption ?? '').slice(0, 80))} ` +
+      `[tg] update=${update.update_id} chat=${message.chat.id} type=${message.chat.type} ` +
       `links=${links.length} -> ${actionable ? 'convert' : 'skip'}`,
     );
 
@@ -112,60 +111,7 @@ export async function POST(req: Request): Promise<Response> {
   return new Response('ok');
 }
 
-// Lightweight health check + secret-gated diagnostics (Telegram only POSTs).
-//   ?probe=<secret>            -> tool paths / existence / yt-dlp --version
-//   ?probe=<secret>&url=<url>  -> also run a synchronous download and report it
-export async function GET(req: Request): Promise<Response> {
-  const url = new URL(req.url);
-  const probe = url.searchParams.get('probe');
-  if (!process.env.TELEGRAM_WEBHOOK_SECRET || probe !== process.env.TELEGRAM_WEBHOOK_SECRET) {
-    return Response.json({ ok: true, bot: 'media-converter' });
-  }
-
-  const { existsSync } = await import('node:fs');
-  const { spawnSync } = await import('node:child_process');
-  const path = (await import('node:path')).default;
-  const ffmpegPath = (await import('ffmpeg-static')).default;
-
-  const ytdlp = process.env.YTDLP_PATH
-    ?? path.join(process.cwd(), 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
-
-  const ffmpegCandidates = [
-    process.env.FFMPEG_PATH,
-    ffmpegPath ?? undefined,
-    path.join(process.cwd(), 'node_modules', 'ffmpeg-static', 'ffmpeg'),
-    path.join(process.cwd(), 'bin', 'ffmpeg'),
-  ].filter((c): c is string => Boolean(c)).map((c) => ({ path: c, exists: existsSync(c) }));
-
-  const diag: Record<string, unknown> = {
-    platform: process.platform,
-    cwd: process.cwd(),
-    ytdlp: { path: ytdlp, exists: existsSync(ytdlp) },
-    ffmpegCandidates,
-  };
-  try {
-    const v = spawnSync(ytdlp, ['--version'], { encoding: 'utf8', timeout: 15000 });
-    diag.ytdlpVersion = { status: v.status, stdout: (v.stdout || '').trim(), stderr: (v.stderr || '').trim().slice(-300), error: v.error?.message };
-  } catch (e) {
-    diag.ytdlpVersion = { threw: (e as Error).message };
-  }
-
-  const target = url.searchParams.get('url');
-  if (target) {
-    try {
-      const res = await download(target);
-      diag.download = res.ok
-        ? { ok: true, items: res.items.map((i) => ({ kind: i.kind, path: i.path })) }
-        : { ok: false, reason: res.reason, detail: res.detail };
-      const postTo = url.searchParams.get('post');
-      if (res.ok && postTo) {
-        diag.posted = await postMedia(Number(postTo), 0, res.items);
-      }
-      await cleanup(res.dir);
-    } catch (e) {
-      diag.download = { threw: (e as Error).message, stack: (e as Error).stack?.split('\n').slice(0, 4) };
-    }
-  }
-
-  return Response.json(diag);
+// Lightweight health check for manual verification (Telegram only ever POSTs).
+export function GET(): Response {
+  return Response.json({ ok: true, bot: 'media-converter' });
 }
