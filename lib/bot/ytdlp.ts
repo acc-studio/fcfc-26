@@ -148,6 +148,10 @@ export async function download(url: string): Promise<DownloadResult> {
     '--merge-output-format', 'mp4',
     '--restrict-filenames',
     '--retries', '3', '--socket-timeout', '20',
+    // YouTube withholds formats from datacenter IPs on the default web client
+    // ("No video formats found"); these clients are the most reliable from
+    // cloud hosts. Scoped to youtube, so it's a no-op for other extractors.
+    '--extractor-args', 'youtube:player_client=tv,web_safari,default',
     ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
     ...(cookies ? ['--cookies', cookies] : []),
   ];
