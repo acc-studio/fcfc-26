@@ -61,8 +61,18 @@ export function sendText(chatId: number, text: string, replyTo?: number): Promis
 const SINGLE_METHOD = { video: 'sendVideo', photo: 'sendPhoto', animation: 'sendAnimation' } as const;
 const SINGLE_FIELD = { video: 'video', photo: 'photo', animation: 'animation' } as const;
 
+// Dimension fields Telegram uses to render a video's preview at the right
+// aspect ratio (without them it shows a square placeholder).
+function videoDims(item: MediaItem): Record<string, string> {
+  const d: Record<string, string> = {};
+  if (item.width) d.width = String(item.width);
+  if (item.height) d.height = String(item.height);
+  if (item.duration) d.duration = String(item.duration);
+  return d;
+}
+
 async function sendSingle(chatId: number, item: MediaItem, replyTo?: number): Promise<boolean> {
-  const extra: Record<string, string> = item.kind === 'video' ? { supports_streaming: 'true' } : {};
+  const extra: Record<string, string> = item.kind === 'video' ? { supports_streaming: 'true', ...videoDims(item) } : {};
   return postForm(
     SINGLE_METHOD[item.kind],
     { chat_id: String(chatId), ...extra, ...replyField(replyTo) },
@@ -71,7 +81,11 @@ async function sendSingle(chatId: number, item: MediaItem, replyTo?: number): Pr
 }
 
 async function sendGroup(chatId: number, items: MediaItem[], replyTo?: number): Promise<boolean> {
-  const media = items.map((it, i) => ({ type: it.kind === 'video' ? 'video' : 'photo', media: `attach://f${i}` }));
+  const media = items.map((it, i) => ({
+    type: it.kind === 'video' ? 'video' : 'photo',
+    media: `attach://f${i}`,
+    ...(it.kind === 'video' ? videoDims(it) : {}),
+  }));
   const files: Record<string, File> = {};
   await Promise.all(items.map(async (it, i) => { files[`f${i}`] = await asFile(it.path); }));
   return postForm('sendMediaGroup', { chat_id: String(chatId), media: JSON.stringify(media), ...replyField(replyTo) }, files);

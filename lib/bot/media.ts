@@ -9,6 +9,12 @@ export type MediaKind = 'video' | 'photo' | 'animation';
 export interface MediaItem {
   path: string;
   kind: MediaKind;
+  // Optional video dimensions/length (from yt-dlp metadata). Passing these to
+  // Telegram makes videos preview with the correct aspect ratio instead of a
+  // square fallback.
+  width?: number;
+  height?: number;
+  duration?: number;
 }
 
 const BY_EXT: Record<string, MediaKind> = {

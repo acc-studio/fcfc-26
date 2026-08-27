@@ -14,9 +14,11 @@ import { postMedia, react, sendText } from '@/lib/bot/telegram-media';
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-// Reaction emojis must come from Telegram's allowed set (⚠️ is not in it).
-const REACT_TOO_BIG = '🐳';
-const REACT_FAILED = '🤷';
+// A too-large or unsupported link is an expected, low-noise outcome: a quiet
+// shrug reaction (must be from Telegram's allowed reaction set). A genuine
+// error (auth/cookies, or anything unexpected) gets a prominent text reply so
+// it's actionable — ❗ isn't a valid reaction, so it can only live in text.
+const REACT_QUIET = '🤷';
 
 // In-memory de-dupe of update_ids. We ack 200 unconditionally so Telegram won't
 // retry, but a rare double-delivery to two warm instances is still cheap to
@@ -39,21 +41,24 @@ function chatAllowed(chat: { id: number; type?: string }): boolean {
   return raw.split(',').map((s) => s.trim()).includes(String(chat.id));
 }
 
-async function signalFailure(chatId: number, messageId: number, emoji: string, text: string): Promise<void> {
-  const reacted = await react(chatId, messageId, emoji);
-  if (!reacted) await sendText(chatId, text, messageId);
-}
-
 async function convertOne(chatId: number, messageId: number, url: string): Promise<void> {
   const res = await download(url);
   try {
     if (res.ok) {
       const posted = await postMedia(chatId, messageId, res.items);
-      if (!posted) await signalFailure(chatId, messageId, REACT_FAILED, "Couldn't send that one.");
-    } else if (res.reason === 'too-big') {
-      await signalFailure(chatId, messageId, REACT_TOO_BIG, 'That video is over 50 MB — too big for me to re-upload.');
-    } else {
-      await signalFailure(chatId, messageId, REACT_FAILED, "Couldn't fetch media from that link.");
+      if (!posted) await sendText(chatId, '❗ Got the media but Telegram rejected the upload.', messageId);
+      return;
+    }
+    switch (res.reason) {
+      case 'too-big':
+      case 'unsupported':
+        await react(chatId, messageId, REACT_QUIET);
+        break;
+      case 'auth':
+        await sendText(chatId, '❗ Could not fetch this — the site needs a fresh login (my cookies may have expired).', messageId);
+        break;
+      default:
+        await sendText(chatId, '❗ Could not fetch media from that link.', messageId);
     }
   } finally {
     await cleanup(res.dir);
@@ -123,7 +128,7 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const res = await download(target);
     const out = res.ok
-      ? { ok: true, items: res.items.map((i) => ({ kind: i.kind })) }
+      ? { ok: true, items: res.items.map((i) => ({ kind: i.kind, width: i.width, height: i.height, duration: i.duration })) }
       : { ok: false, reason: res.reason, detail: res.detail };
     await cleanup(res.dir);
     return Response.json(out);

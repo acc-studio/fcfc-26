@@ -8,7 +8,7 @@
 // they are guaranteed executable regardless of how the bundle preserved modes.
 
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, copyFile, chmod, readdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, chmod, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +30,7 @@ export interface DownloadOk {
 }
 export interface DownloadFail {
   ok: false;
-  reason: 'too-big' | 'unsupported' | 'error';
+  reason: 'too-big' | 'unsupported' | 'auth' | 'error';
   detail?: string;
   dir: string;
 }
@@ -141,6 +141,7 @@ export async function download(url: string): Promise<DownloadResult> {
     '--no-progress', '--no-warnings', '--no-part',
     '--playlist-items', `1-${MAX_ITEMS}`,
     '--max-filesize', MAX_BYTES,
+    '--write-info-json',
     // Prefer mp4/m4a so the result plays inline in Telegram, but don't *fail*
     // when a platform only offers webm — just take the best available.
     '-S', 'ext:mp4:m4a,res,br',
@@ -157,13 +158,35 @@ export async function download(url: string): Promise<DownloadResult> {
   const files = names.sort().map((f) => path.join(dir, f));
   const items = classifyFiles(files);
 
-  if (items.length) return { ok: true, items, dir };
+  if (items.length) {
+    await enrichVideoDimensions(items);
+    return { ok: true, items, dir };
+  }
 
-  if (/max.?filesize|larger than.*max|file is larger/i.test(stderr)) {
+  if (/max.?filesize|larger than|too large|aborting due to/i.test(stderr)) {
     return { ok: false, reason: 'too-big', dir };
+  }
+  if (/authentication|log ?in required|login required|account|cookies|rate.?limit|blocked|403|429/i.test(stderr)) {
+    return { ok: false, reason: 'auth', detail: tail(stderr), dir };
   }
   if (code !== 0) return { ok: false, reason: 'error', detail: tail(stderr), dir };
   return { ok: false, reason: 'unsupported', dir };
+}
+
+// Fill in width/height/duration for each video from the sibling
+// <name>.info.json yt-dlp wrote (--write-info-json). Best-effort: a missing or
+// unparseable sidecar just leaves the video without dimensions.
+async function enrichVideoDimensions(items: MediaItem[]): Promise<void> {
+  for (const it of items) {
+    if (it.kind !== 'video') continue;
+    const infoPath = it.path.replace(/\.[^.]+$/, '.info.json');
+    try {
+      const meta = JSON.parse(await readFile(infoPath, 'utf8')) as { width?: number; height?: number; duration?: number };
+      if (meta.width) it.width = meta.width;
+      if (meta.height) it.height = meta.height;
+      if (meta.duration) it.duration = Math.round(meta.duration);
+    } catch { /* no usable sidecar */ }
+  }
 }
 
 export async function cleanup(dir: string): Promise<void> {
