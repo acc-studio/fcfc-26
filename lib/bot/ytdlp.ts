@@ -126,14 +126,22 @@ function run(bin: string, args: string[]): Promise<RunResult> {
 
 const tail = (s: string, n = 400) => s.trim().split('\n').slice(-4).join('\n').slice(-n);
 
+const safeHost = (u: string): string => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+
 /**
  * Download the media behind `url` into a fresh temp directory. The caller owns
  * the returned `dir` and must `cleanup(dir)` once uploads are done.
  */
 export async function download(url: string): Promise<DownloadResult> {
   const { ytdlp, ffmpeg } = await prepareTools();
-  const cookies = await prepareCookies();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'dl-'));
+
+  // YouTube is the exception: sending account cookies forces yt-dlp onto the
+  // web clients (which YouTube now gates behind a proof-of-origin token →
+  // "No video formats found") and makes it skip the tv/android_vr clients that
+  // still work without one. So for YouTube we deliberately go cookie-less.
+  const isYouTube = /(?:^|\.)(youtube\.com|youtu\.be)$/i.test(safeHost(url));
+  const cookies = isYouTube ? null : await prepareCookies();
 
   const args = [
     url,
@@ -151,7 +159,7 @@ export async function download(url: string): Promise<DownloadResult> {
     // YouTube withholds formats from datacenter IPs on the default web client
     // ("No video formats found"); these clients are the most reliable from
     // cloud hosts. Scoped to youtube, so it's a no-op for other extractors.
-    '--extractor-args', 'youtube:player_client=tv,web_safari,default',
+    '--extractor-args', 'youtube:player_client=android_vr,tv,web_safari,default',
     ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
     ...(cookies ? ['--cookies', cookies] : []),
   ];
