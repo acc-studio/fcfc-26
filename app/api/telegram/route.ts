@@ -1,25 +1,23 @@
 // Telegram webhook for the media-converter bot.
 //
 // Telegram POSTs every group message here (privacy mode is disabled on the
-// bot). We detect supported links, and — after acking fast so Telegram never
-// times out and retries — download each one with yt-dlp and re-post it as
-// native media, replied to the original. Failures surface as a single reaction
-// (falling back to a terse reply if the group blocks bot reactions).
+// bot). We detect links, and — after acking fast so Telegram never times out
+// and retries — download each one with yt-dlp and re-post it as native media,
+// replied to the original. All feedback is emoji reactions, never chat text.
 
 import { after } from 'next/server';
-import { extractLinks, type TgMessage } from '@/lib/bot/links';
+import { extractLinks, hasEmbeddedVideo, type DetectedLink, type TgMessage } from '@/lib/bot/links';
 import { download, cleanup } from '@/lib/bot/ytdlp';
-import { postMedia, react, reactAny } from '@/lib/bot/telegram-media';
+import { postMedia, react } from '@/lib/bot/telegram-media';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-// Feedback is emoji reactions only (no chat text). A too-large or unsupported
-// link is expected and low-noise → a shrug. A genuine error (auth/cookies, or
-// anything unexpected) → an exclamation; ❗ isn't in Telegram's allowed
-// reaction set in every group, so fall back to 🤨 when it's rejected.
-const REACT_QUIET = '🤷';
-const REACT_ERROR = ['❗', '🤨'];
+// Reactions must come from Telegram's fixed allowed set (no 💙 or ❗ — see
+// ReactionTypeEmoji in the Bot API docs), so these are the closest allowed.
+const REACT_QUIET = '🤷'; // too large / nothing to fetch: expected, low-noise
+const REACT_ERROR = '🤨'; // genuine failure, e.g. expired cookies
+const REACT_ALREADY_HAVE = '❤'; // message already carries the video
 
 // In-memory de-dupe of update_ids. We ack 200 unconditionally so Telegram won't
 // retry, but a rare double-delivery to two warm instances is still cheap to
@@ -42,34 +40,39 @@ function chatAllowed(chat: { id: number; type?: string }): boolean {
   return raw.split(',').map((s) => s.trim()).includes(String(chat.id));
 }
 
-async function convertOne(chatId: number, messageId: number, url: string): Promise<void> {
-  const res = await download(url);
+async function convertOne(chatId: number, messageId: number, link: DetectedLink): Promise<void> {
+  const res = await download(link.url);
   try {
     if (res.ok) {
       const posted = await postMedia(chatId, messageId, res.items);
-      if (!posted) await reactAny(chatId, messageId, REACT_ERROR);
+      if (!posted) await react(chatId, messageId, REACT_ERROR);
       return;
     }
-    switch (res.reason) {
-      case 'too-big':
-      case 'unsupported':
-        await react(chatId, messageId, REACT_QUIET);
-        break;
-      default: // 'auth' | 'error'
-        await reactAny(chatId, messageId, REACT_ERROR);
+    if (res.reason === 'too-big') {
+      await react(chatId, messageId, REACT_QUIET);
+      return;
     }
+    // A generic website usually just has no video — any other failure there is
+    // the normal case, so stay silent rather than reacting to every link.
+    if (link.platform === 'generic') return;
+    await react(chatId, messageId, res.reason === 'unsupported' ? REACT_QUIET : REACT_ERROR);
   } finally {
     await cleanup(res.dir);
   }
 }
 
-async function handleMessage(message: TgMessage): Promise<void> {
-  const links = extractLinks(message);
-  for (const { url } of links) {
+async function handleMessage(message: TgMessage, links: DetectedLink[]): Promise<void> {
+  // A share that already attached the video (TikTok's app does this) would
+  // just be posted twice — acknowledge it instead of converting.
+  if (hasEmbeddedVideo(message)) {
+    await react(message.chat.id, message.message_id, REACT_ALREADY_HAVE);
+    return;
+  }
+  for (const link of links) {
     try {
-      await convertOne(message.chat.id, message.message_id, url);
+      await convertOne(message.chat.id, message.message_id, link);
     } catch (e) {
-      console.error(`convert failed for ${url}:`, e);
+      console.error(`convert failed for ${link.url}:`, e);
     }
   }
 }
@@ -104,11 +107,12 @@ export async function POST(req: Request): Promise<Response> {
 
     console.log(
       `[tg] update=${update.update_id} chat=${message.chat.id} type=${message.chat.type} ` +
-      `links=${links.length} -> ${actionable ? 'convert' : 'skip'}`,
+      `links=${links.map((l) => l.platform).join(',') || 0} embedded=${hasEmbeddedVideo(message)} ` +
+      `-> ${actionable ? 'handle' : 'skip'}`,
     );
 
     // Always ack fast; do the heavy lifting after the response is sent.
-    if (actionable) after(handleMessage(message));
+    if (actionable) after(handleMessage(message, links));
   }
 
   return new Response('ok');

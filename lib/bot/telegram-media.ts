@@ -45,29 +45,16 @@ async function postJson(method: string, body: Record<string, unknown>): Promise<
   return false;
 }
 
-/** A single emoji reaction on a message — our low-noise failure signal. */
+/**
+ * A single emoji reaction on a message — the bot's only feedback channel. The
+ * emoji must be in the Bot API's fixed ReactionTypeEmoji set.
+ */
 export function react(chatId: number, messageId: number, emoji: string): Promise<boolean> {
   return postJson('setMessageReaction', {
     chat_id: chatId,
     message_id: messageId,
     reaction: [{ type: 'emoji', emoji }],
   });
-}
-
-/**
- * React with the first emoji Telegram accepts. Telegram only allows a fixed set
- * of reaction emojis, so callers pass a preferred emoji plus a known-allowed
- * fallback (e.g. ['❗','🤨'] — ❗ works if the group permits it, 🤨 otherwise).
- */
-export async function reactAny(chatId: number, messageId: number, emojis: string[]): Promise<boolean> {
-  for (const emoji of emojis) {
-    if (await react(chatId, messageId, emoji)) return true;
-  }
-  return false;
-}
-
-export function sendText(chatId: number, text: string, replyTo?: number): Promise<boolean> {
-  return postJson('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...replyField(replyTo) });
 }
 
 const SINGLE_METHOD = { video: 'sendVideo', photo: 'sendPhoto', animation: 'sendAnimation' } as const;

@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
-import { classifyFiles, type MediaItem } from './media';
+import { classifyFiles, parseFfmpegProbe, type MediaItem } from './media';
 
 // Telegram's ceiling for a bot uploading a file via multipart. Downloading
 // larger media is pointless — we could not send it — so cap at the source.
@@ -159,7 +159,7 @@ export async function download(url: string): Promise<DownloadResult> {
   const items = classifyFiles(files);
 
   if (items.length) {
-    await enrichVideoDimensions(items);
+    await enrichVideoDimensions(items, ffmpeg);
     return { ok: true, items, dir };
   }
 
@@ -176,7 +176,7 @@ export async function download(url: string): Promise<DownloadResult> {
 // Fill in width/height/duration for each video from the sibling
 // <name>.info.json yt-dlp wrote (--write-info-json). Best-effort: a missing or
 // unparseable sidecar just leaves the video without dimensions.
-async function enrichVideoDimensions(items: MediaItem[]): Promise<void> {
+async function enrichVideoDimensions(items: MediaItem[], ffmpeg: string | null): Promise<void> {
   for (const it of items) {
     if (it.kind !== 'video') continue;
     const infoPath = it.path.replace(/\.[^.]+$/, '.info.json');
@@ -186,6 +186,16 @@ async function enrichVideoDimensions(items: MediaItem[]): Promise<void> {
       if (meta.height) it.height = meta.height;
       if (meta.duration) it.duration = Math.round(meta.duration);
     } catch { /* no usable sidecar */ }
+
+    // Generic sites often report no dimensions; read them from the file itself
+    // so Telegram doesn't fall back to a square preview.
+    if ((!it.width || !it.height) && ffmpeg) {
+      const { stderr } = await run(ffmpeg, ['-hide_banner', '-i', it.path]);
+      const probed = parseFfmpegProbe(stderr);
+      it.width ??= probed.width;
+      it.height ??= probed.height;
+      it.duration ??= probed.duration;
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractLinks, MAX_LINKS_PER_MESSAGE } from './links';
+import { extractLinks, hasEmbeddedVideo, MAX_LINKS_PER_MESSAGE } from './links';
 
 // A minimal Telegram message stub — only the fields extractLinks reads.
 const msg = (over: Partial<Parameters<typeof extractLinks>[0]>) =>
@@ -56,11 +56,33 @@ describe('extractLinks — platform recognition', () => {
   });
 });
 
-describe('extractLinks — noise handling', () => {
-  it('ignores unsupported hosts', () => {
-    expect(extractLinks(msg({ text: 'https://vimeo.com/12345 https://example.com/foo' })))
-      .toEqual([]);
+describe('extractLinks — generic websites', () => {
+  it('treats any other website as a generic candidate', () => {
+    expect(extractLinks(msg({ text: 'https://streamin.link/v/a3b5e865 and https://vimeo.com/12345' })))
+      .toEqual([
+        { platform: 'generic', url: 'https://streamin.link/v/a3b5e865' },
+        { platform: 'generic', url: 'https://vimeo.com/12345' },
+      ]);
   });
+
+  it('never treats Telegram links as generic', () => {
+    expect(extractLinks(msg({ text: 'https://t.me/somechannel/12 https://telegram.me/x' }))).toEqual([]);
+  });
+
+  it('never fetches localhost or raw IP addresses', () => {
+    expect(extractLinks(msg({
+      text: 'http://localhost:3000/a http://127.0.0.1/v http://169.254.169.254/latest http://[::1]/x',
+    }))).toEqual([]);
+  });
+
+  it('does not let a known platform\'s non-media page fall through to generic', () => {
+    expect(extractLinks(msg({
+      text: 'https://instagram.com/someuser https://x.com/someuser https://www.reddit.com/r/aww/',
+    }))).toEqual([]);
+  });
+});
+
+describe('extractLinks — noise handling', () => {
 
   it('returns [] when there is no text or caption', () => {
     expect(extractLinks(msg({}))).toEqual([]);
@@ -102,6 +124,27 @@ describe('extractLinks — entities and captions', () => {
       caption_entities: [{ type: 'text_link', offset: 0, length: 3, url: 'https://instagram.com/reel/C9/' }],
     }));
     expect(links.map(l => l.platform).sort()).toEqual(['instagram', 'reddit']);
+  });
+});
+
+describe('hasEmbeddedVideo', () => {
+  it('is true for a message carrying a video (e.g. a TikTok app share)', () => {
+    expect(hasEmbeddedVideo(msg({ video: { file_id: 'v' }, caption: 'https://vm.tiktok.com/ZAbc/' }))).toBe(true);
+  });
+
+  it('is true for an animation or a round video note', () => {
+    expect(hasEmbeddedVideo(msg({ animation: { file_id: 'a' } }))).toBe(true);
+    expect(hasEmbeddedVideo(msg({ video_note: { file_id: 'n' } }))).toBe(true);
+  });
+
+  it('is true for a video sent as a file (document with a video MIME type)', () => {
+    expect(hasEmbeddedVideo(msg({ document: { file_id: 'd', mime_type: 'video/mp4' } }))).toBe(true);
+  });
+
+  it('is false for non-video documents, photos, and plain text', () => {
+    expect(hasEmbeddedVideo(msg({ document: { file_id: 'd', mime_type: 'application/pdf' } }))).toBe(false);
+    expect(hasEmbeddedVideo(msg({ photo: [{ file_id: 'p' }] }))).toBe(false);
+    expect(hasEmbeddedVideo(msg({ text: 'https://vm.tiktok.com/ZAbc/' }))).toBe(false);
   });
 });
 

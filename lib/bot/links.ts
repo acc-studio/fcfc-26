@@ -1,9 +1,12 @@
 // Pure link detection for the media-converter bot: given a Telegram message,
-// return the supported social links found in it (text, caption, and any URLs
-// hidden behind text_link entities), classified by platform, de-duplicated and
-// capped. No I/O — this is the unit-tested core the webhook builds on.
+// return the links found in it (text, caption, and any URLs hidden behind
+// text_link entities), classified by platform, de-duplicated and capped. No
+// I/O — this is the unit-tested core the webhook builds on.
 
-export type Platform = 'instagram' | 'reddit' | 'tiktok' | 'twitter';
+// 'generic' = any other website. yt-dlp's generic extractor finds embedded
+// videos on simple sites (e.g. small streaming hosts); most such links have no
+// video at all, so the webhook only speaks up for generics when it succeeds.
+export type Platform = 'instagram' | 'reddit' | 'tiktok' | 'twitter' | 'generic';
 
 export interface DetectedLink {
   platform: Platform;
@@ -22,6 +25,10 @@ export interface TgEntity {
   length: number;
   url?: string;
 }
+interface TgFile {
+  file_id: string;
+  mime_type?: string;
+}
 export interface TgMessage {
   message_id: number;
   chat: { id: number; type?: string };
@@ -29,6 +36,20 @@ export interface TgMessage {
   caption?: string;
   entities?: TgEntity[];
   caption_entities?: TgEntity[];
+  video?: TgFile;
+  animation?: TgFile;
+  video_note?: TgFile;
+  document?: TgFile;
+  photo?: TgFile[];
+}
+
+/**
+ * True when the message already carries a video — e.g. a TikTok app share,
+ * which attaches the clip *and* puts the link in the caption. Converting the
+ * link would just post the same video twice.
+ */
+export function hasEmbeddedVideo(m: TgMessage): boolean {
+  return Boolean(m.video || m.animation || m.video_note || m.document?.mime_type?.startsWith('video/'));
 }
 
 // Matches bare URLs inside free text. Deliberately greedy on the tail; the
@@ -81,8 +102,20 @@ function classify(u: URL): Platform | null {
   // YouTube is intentionally unsupported: it hard-blocks Vercel's datacenter
   // IPs (bot-check without cookies, PO-token wall with them), so links are
   // ignored rather than always failing.
+  if (hostIs(host, 'youtube.com') || host === 'youtu.be') return null;
 
-  return null;
+  return isFetchableGenericHost(host) ? 'generic' : null;
+}
+
+// Hosts we never hand to yt-dlp's generic extractor: Telegram's own links,
+// and anything that isn't a public DNS name (localhost, intranet names, raw
+// IPs — the URL parser normalizes decimal/hex IPv4 forms to dotted quads).
+const TELEGRAM_HOSTS = ['t.me', 'telegram.me', 'telegram.org', 'telegram.dog'];
+function isFetchableGenericHost(host: string): boolean {
+  if (TELEGRAM_HOSTS.some((t) => hostIs(host, t))) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return false;
+  if (host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  return host.includes('.');
 }
 
 // Gather every candidate URL string: bare URLs in the text/caption, plus the
