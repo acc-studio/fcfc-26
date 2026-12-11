@@ -1,4 +1,5 @@
-// Instagram posts: albums (carousels) of photos and videos, plus the caption.
+// Instagram posts: albums (carousels) of photos and videos, plus the caption
+// under the sharer's username in bold.
 //
 // yt-dlp extracts the whole post — every carousel slide and the caption — but
 // only *downloads* videos; a photo slide comes back with no formats and its
@@ -7,7 +8,7 @@
 // second request to Instagram), photos are fetched straight from the CDN.
 // Pure and unit-tested.
 
-import { firstSentences } from './caption';
+import { firstSentences, formatCaption } from './caption';
 import type { RemoteMedia } from './reddit';
 
 // Instagram carousels hold at most 20 slides.
@@ -17,6 +18,9 @@ const MAX_ITEMS = 20;
 export interface YtInfo {
   _type?: string;
   description?: string | null;
+  // yt-dlp puts the Instagram username in `channel` (`uploader` is the
+  // display name).
+  channel?: string | null;
   entries?: (YtInfo | null)[];
   formats?: unknown[];
   thumbnails?: { url?: string; width?: number; height?: number }[];
@@ -30,7 +34,7 @@ export type Slide =
   | { kind: 'photo'; media: RemoteMedia };
 
 export interface InstagramPlan {
-  caption: string;
+  caption: string; // Telegram HTML (see formatCaption); '' for none
   slides: Slide[];
 }
 
@@ -61,5 +65,6 @@ export function planInstagram(info: YtInfo): InstagramPlan {
   }
 
   const captionText = info.description ?? entries.find((e) => e.description)?.description;
-  return { caption: firstSentences(captionText), slides };
+  const username = info.channel ?? entries.find((e) => e.channel)?.channel;
+  return { caption: formatCaption(username, firstSentences(captionText)), slides };
 }

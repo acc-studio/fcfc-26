@@ -1,4 +1,5 @@
-// Reddit posts: pictures, galleries and the post's title/body as a caption.
+// Reddit posts: pictures, galleries and the post's title as a caption, under
+// the subreddit's name in bold.
 //
 // yt-dlp only understands Reddit *videos* — an image post or gallery yields
 // nothing — so we read the post's own JSON (the same endpoint yt-dlp uses,
@@ -6,7 +7,7 @@
 // external links are handed back to yt-dlp. parseRedditPost() is pure and
 // unit-tested; the rest is thin I/O.
 
-import { firstSentences } from './caption';
+import { firstSentences, formatCaption } from './caption';
 import { cookieHeader, cookieJarText } from './cookies';
 import type { MediaKind } from './media';
 
@@ -23,6 +24,7 @@ export interface RemoteMedia {
 }
 
 export type MediaPlan =
+  // `caption` is Telegram HTML (see formatCaption); '' for none.
   | { type: 'media'; caption: string; media: RemoteMedia[] }
   // Not something we fetch ourselves (a video, an external link…): let yt-dlp
   // try the original URL, and still attach the caption if it succeeds.
@@ -40,7 +42,8 @@ interface RPreview {
 }
 export interface RedditPost {
   title?: string;
-  selftext?: string;
+  subreddit?: string;
+  subreddit_name_prefixed?: string;
   url?: string;
   url_overridden_by_dest?: string;
   post_hint?: string;
@@ -102,7 +105,9 @@ function singleImage(post: RedditPost): RemoteMedia | null {
 
 /** Decide what to post for a Reddit post's JSON `data` object. */
 export function parseRedditPost(post: RedditPost): MediaPlan {
-  const caption = firstSentences([post.title, post.selftext].filter(Boolean).join('\n'));
+  // The subreddit it was posted to (for a crosspost, the crossposting one).
+  const sub = post.subreddit_name_prefixed ?? (post.subreddit ? `r/${post.subreddit}` : '');
+  const caption = formatCaption(sub, firstSentences(post.title));
   // A crosspost carries its media on the original post.
   const source = post.crosspost_parent_list?.[0] ?? post;
 

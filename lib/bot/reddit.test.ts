@@ -3,7 +3,8 @@ import { parseRedditPost, redditPostId, type RedditPost } from './reddit';
 
 const gallery: RedditPost = {
   title: 'Weekend in Cappadocia. Balloons everywhere',
-  selftext: '',
+  subreddit: 'travel',
+  subreddit_name_prefixed: 'r/travel',
   url: 'https://www.reddit.com/gallery/1abcde',
   is_gallery: true,
   gallery_data: { items: [{ media_id: 'm2' }, { media_id: 'm1' }, { media_id: 'gone' }, { media_id: 'anim' }] },
@@ -28,10 +29,10 @@ describe('parseRedditPost', () => {
     expect(plan.media[2].candidates[0].url).toBe('https://i.redd.it/a.mp4');
   });
 
-  it('uses the title as the caption, limited to three sentences with the body', () => {
-    expect(parseRedditPost(gallery).caption).toBe('Weekend in Cappadocia. Balloons everywhere');
-    const withBody = { ...gallery, title: 'My cat', selftext: 'She is ten. She hates Mondays. She loves boxes. And naps.' };
-    expect(parseRedditPost(withBody).caption).toBe('My cat\nShe is ten. She hates Mondays.');
+  it('captions with the subreddit in bold, then the title', () => {
+    expect(parseRedditPost(gallery).caption).toBe('<b>r/travel</b> Weekend in Cappadocia. Balloons everywhere');
+    expect(parseRedditPost({ ...gallery, subreddit_name_prefixed: undefined, title: 'A. B. C. D.' }).caption)
+      .toBe('<b>r/travel</b> A. B. C.');
   });
 
   it('turns a single image post into one photo with preview fallbacks', () => {
@@ -44,7 +45,7 @@ describe('parseRedditPost', () => {
         resolutions: [{ url: 'https://preview.redd.it/single.jpeg?w=640', width: 640, height: 426 }],
       }] },
     });
-    expect(plan).toMatchObject({ type: 'media', caption: 'Found this' });
+    expect(plan).toMatchObject({ type: 'media', caption: 'Found this' }); // no subreddit known
     if (plan.type !== 'media') return;
     expect(plan.media[0].candidates.map((c) => c.url)).toEqual([
       'https://i.redd.it/single.jpeg',
@@ -63,13 +64,14 @@ describe('parseRedditPost', () => {
   });
 
   it('hands videos, links and text posts to yt-dlp, keeping the caption', () => {
-    expect(parseRedditPost({ title: 'Goal!', is_video: true })).toEqual({ type: 'ytdlp', caption: 'Goal!' });
+    expect(parseRedditPost({ title: 'Goal!', subreddit: 'soccer', is_video: true }))
+      .toEqual({ type: 'ytdlp', caption: '<b>r/soccer</b> Goal!' });
     expect(parseRedditPost({ title: 'Article', url: 'https://example.com/news' }).type).toBe('ytdlp');
   });
 
   it("uses a crosspost's original media", () => {
-    const plan = parseRedditPost({ title: 'xpost', url: 'https://www.reddit.com/r/a/comments/1/', crosspost_parent_list: [gallery] });
-    expect(plan).toMatchObject({ type: 'media', caption: 'xpost' });
+    const plan = parseRedditPost({ title: 'xpost', subreddit: 'a', url: 'https://www.reddit.com/r/a/comments/1/', crosspost_parent_list: [gallery] });
+    expect(plan).toMatchObject({ type: 'media', caption: '<b>r/a</b> xpost' });
   });
 });
 

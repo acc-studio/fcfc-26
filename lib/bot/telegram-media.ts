@@ -74,7 +74,7 @@ async function sendSingle(chatId: number, item: MediaItem, replyTo?: number, cap
   const extra: Record<string, string> = item.kind === 'video' ? { supports_streaming: 'true', ...videoDims(item) } : {};
   return postForm(
     SINGLE_METHOD[item.kind],
-    { chat_id: String(chatId), ...extra, ...(caption ? { caption } : {}), ...replyField(replyTo) },
+    { chat_id: String(chatId), ...extra, ...(caption ? { caption, parse_mode: 'HTML' } : {}), ...replyField(replyTo) },
     { [SINGLE_FIELD[item.kind]]: await asFile(item.path) },
   );
 }
@@ -86,7 +86,7 @@ async function sendGroup(chatId: number, items: MediaItem[], replyTo?: number, c
     type: it.kind === 'video' ? 'video' : 'photo',
     media: `attach://f${i}`,
     ...(it.kind === 'video' ? videoDims(it) : {}),
-    ...(i === 0 && caption ? { caption } : {}),
+    ...(i === 0 && caption ? { caption, parse_mode: 'HTML' } : {}),
   }));
   const files: Record<string, File> = {};
   await Promise.all(items.map(async (it, i) => { files[`f${i}`] = await asFile(it.path); }));

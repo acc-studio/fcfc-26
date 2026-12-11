@@ -29,7 +29,8 @@ export interface DownloadOk {
   ok: true;
   items: MediaItem[];
   dir: string;
-  // Text to post with the media (Instagram/Reddit captions); omitted elsewhere.
+  // Telegram-HTML caption to post with the media (Instagram/Reddit); omitted
+  // elsewhere.
   caption?: string;
 }
 export interface DownloadFail {

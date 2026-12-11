@@ -11,6 +11,7 @@ describe('planInstagram', () => {
   it('turns a mixed carousel into ordered photo and video slides with the caption', () => {
     const plan = planInstagram({
       _type: 'playlist',
+      channel: 'konser_ist',
       description: 'Last night was unreal. Thank you all for coming! See you next year. ❤️\n#concert #istanbul',
       entries: [
         { formats: [], thumbnails: thumbs('a') },
@@ -18,14 +19,14 @@ describe('planInstagram', () => {
         { formats: [], thumbnails: thumbs('b') },
       ],
     });
-    expect(plan.caption).toBe('Last night was unreal. Thank you all for coming! See you next year.');
+    expect(plan.caption).toBe('<b>konser_ist</b> Last night was unreal. Thank you all for coming! See you next year.');
     expect(plan.slides.map((s) => s.kind)).toEqual(['photo', 'video', 'photo']);
     const first = plan.slides[0];
     expect(first.kind === 'photo' && first.media.candidates[0].url).toBe('https://cdn/a-1080.jpg');
   });
 
   it('handles a single photo post (no playlist)', () => {
-    const plan = planInstagram({ description: 'Just one.', formats: [], thumbnails: thumbs('x') });
+    const plan = planInstagram({ description: 'Just one.\nSecond line', formats: [], thumbnails: thumbs('x') });
     expect(plan.slides).toHaveLength(1);
     expect(plan.slides[0].kind).toBe('photo');
     expect(plan.caption).toBe('Just one.');

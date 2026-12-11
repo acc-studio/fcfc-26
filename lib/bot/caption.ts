@@ -1,8 +1,8 @@
 // Pure caption shaping for re-posted media: take a post's caption (Instagram)
-// or title + body (Reddit) and keep just the opening few sentences, the way a
-// person would quote it. No I/O — unit-tested.
+// or title (Reddit), keep just its opening, and put the source in bold in
+// front. No I/O — unit-tested.
 
-// Telegram's hard limit on a media caption, in characters.
+// Telegram's hard limit on a media caption, in visible characters.
 export const CAPTION_MAX = 1024;
 
 // A line that is nothing but hashtags / @mentions (the usual tail of an
@@ -26,36 +26,51 @@ function clean(text: string): string {
     .trim();
 }
 
-// Sentence boundaries per Unicode (UAX #29): punctuation-ended sentences, and
-// a line break also ends one, so an unpunctuated multi-line caption counts its
-// lines. Locale-neutral, so Turkish captions split the same way.
+// Sentence boundaries per Unicode (UAX #29), locale-neutral so Turkish
+// captions split the same way as English ones.
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 
 /**
- * The first `n` sentences of `text`, with hashtag blocks dropped and line
- * breaks between the kept sentences preserved. Returns '' when nothing is
- * left; never exceeds Telegram's caption limit.
+ * The opening of a caption: its first line of real text (hashtag and spacer
+ * lines skipped), cut further to at most `n` sentences. A line break always
+ * ends the quote. Returns '' when there is no text.
  */
 export function firstSentences(text: string | null | undefined, n = 3): string {
   if (!text) return '';
-  const body = clean(text);
-  if (!body) return '';
+  const firstLine = clean(text).split('\n')[0]?.trim() ?? '';
+  if (!firstLine) return '';
 
   let out = '';
   let count = 0;
-  for (const { segment } of segmenter.segment(body)) {
+  for (const { segment } of segmenter.segment(firstLine)) {
     if (!segment.trim()) { out += segment; continue; }
     if (count === n) break;
     out += segment;
     count++;
   }
-  return clamp(out.trim().replace(/\n{3,}/g, '\n\n'));
+  return out.trim();
 }
 
-function clamp(s: string): string {
-  if (s.length <= CAPTION_MAX) return s;
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The Telegram caption (HTML parse mode): the source in bold — the Instagram
+ * account or the subreddit — followed by the quoted text, the way Instagram
+ * shows "username caption". Either part may be empty; returns '' if both are.
+ * Fits Telegram's limit, which counts the visible text.
+ */
+export function formatCaption(source: string | null | undefined, text: string | null | undefined): string {
+  const label = (source ?? '').trim();
+  const head = label ? `<b>${escapeHtml(label)}</b>` : '';
+  const budget = CAPTION_MAX - (label ? label.length + 1 : 0);
+  const body = text ? escapeHtml(clamp(text.trim(), budget)) : '';
+  return [head, body].filter(Boolean).join(' ');
+}
+
+function clamp(s: string, max: number): string {
+  if (s.length <= max) return s;
   // Cut on a word boundary so the ellipsis doesn't split a word.
-  const cut = s.slice(0, CAPTION_MAX - 1);
+  const cut = s.slice(0, max - 1);
   const space = cut.lastIndexOf(' ');
-  return (space > CAPTION_MAX * 0.8 ? cut.slice(0, space) : cut).trimEnd() + '…';
+  return (space > max * 0.8 ? cut.slice(0, space) : cut).trimEnd() + '…';
 }
