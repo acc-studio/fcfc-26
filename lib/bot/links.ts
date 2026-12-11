@@ -86,11 +86,11 @@ function classify(u: URL): Platform | null {
   // The redd.it / v.redd.it / i.redd.it family always points at a single
   // post or media file — accept unconditionally.
   if (hostIs(host, 'redd.it')) return 'reddit';
-  // reddit.com + subdomains (old./np./m.): only a specific post (…/comments/…)
-  // or a share link (…/s/…). A bare /r/{sub} listing or /user/{name} profile
-  // would make yt-dlp enumerate many posts, so it is not treated as media.
+  // reddit.com + subdomains (old./np./m.): only a specific post (…/comments/…),
+  // a gallery (/gallery/{id}) or a share link (…/s/…). A bare /r/{sub} listing
+  // or /user/{name} profile would enumerate many posts, so it is not media.
   if (hostIs(host, 'reddit.com')) {
-    return /\/comments\//.test(path) || /\/s\/[^/]+/.test(path) ? 'reddit' : null;
+    return /\/comments\//.test(path) || /^\/gallery\/[^/]+/.test(path) || /\/s\/[^/]+/.test(path) ? 'reddit' : null;
   }
 
   if (hostIs(host, 'tiktok.com')) return 'tiktok';

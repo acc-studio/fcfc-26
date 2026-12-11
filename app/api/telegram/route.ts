@@ -2,12 +2,15 @@
 //
 // Telegram POSTs every group message here (privacy mode is disabled on the
 // bot). We detect links, and — after acking fast so Telegram never times out
-// and retries — download each one with yt-dlp and re-post it as native media,
-// replied to the original. All feedback is emoji reactions, never chat text.
+// and retries — download each one (yt-dlp, plus direct photo fetches for
+// Instagram/Reddit) and re-post it as native media, replied to the original.
+// Instagram/Reddit posts carry the opening of their caption; otherwise all
+// feedback is emoji reactions, never chat text.
 
 import { after } from 'next/server';
 import { extractLinks, hasEmbeddedVideo, type DetectedLink, type TgMessage } from '@/lib/bot/links';
-import { download, cleanup } from '@/lib/bot/ytdlp';
+import { cleanup } from '@/lib/bot/ytdlp';
+import { fetchPost } from '@/lib/bot/fetch-post';
 import { postMedia, react } from '@/lib/bot/telegram-media';
 
 export const runtime = 'nodejs';
@@ -41,10 +44,10 @@ function chatAllowed(chat: { id: number; type?: string }): boolean {
 }
 
 async function convertOne(chatId: number, messageId: number, link: DetectedLink): Promise<void> {
-  const res = await download(link.url);
+  const res = await fetchPost(link);
   try {
     if (res.ok) {
-      const posted = await postMedia(chatId, messageId, res.items);
+      const posted = await postMedia(chatId, messageId, res.items, res.caption);
       if (!posted) await react(chatId, messageId, REACT_ERROR);
       return;
     }

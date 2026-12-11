@@ -31,6 +31,11 @@ describe('extractLinks — platform recognition', () => {
     expect(links.map(l => l.platform)).toEqual(['reddit', 'reddit', 'reddit', 'reddit']);
   });
 
+  it('recognizes Reddit gallery and direct i.redd.it image links', () => {
+    const links = extractLinks(msg({ text: 'https://www.reddit.com/gallery/1h2x3y https://i.redd.it/abc.jpeg' }));
+    expect(links.map(l => l.platform)).toEqual(['reddit', 'reddit']);
+  });
+
   it('recognizes TikTok full and vm/vt short links', () => {
     const links = extractLinks(msg({
       text: 'https://www.tiktok.com/@user/video/7123 https://vm.tiktok.com/ZAbc/ https://vt.tiktok.com/ZXyz/',

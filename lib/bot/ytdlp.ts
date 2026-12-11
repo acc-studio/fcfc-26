@@ -14,6 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 import { classifyFiles, parseFfmpegProbe, type MediaItem } from './media';
+import { cookieJarText } from './cookies';
+import type { YtInfo } from './instagram';
 
 // Telegram's ceiling for a bot uploading a file via multipart. Downloading
 // larger media is pointless — we could not send it — so cap at the source.
@@ -27,6 +29,8 @@ export interface DownloadOk {
   ok: true;
   items: MediaItem[];
   dir: string;
+  // Text to post with the media (Instagram/Reddit captions); omitted elsewhere.
+  caption?: string;
 }
 export interface DownloadFail {
   ok: false;
@@ -100,31 +104,55 @@ function prepareTools() {
 let cookiesPromise: Promise<string | null> | null = null;
 function prepareCookies() {
   return (cookiesPromise ??= (async () => {
-    const val = process.env.YTDLP_COOKIES;
-    if (!val) return null;
-    // Accept either a raw Netscape cookie jar (has tabs/newlines) or, to fit
-    // Vercel's env-var size limit cleanly, a base64-encoded one.
-    const content = /[\n\t]/.test(val) ? val : Buffer.from(val, 'base64').toString('utf8');
+    const content = cookieJarText();
+    if (!content) return null;
     const file = path.join(os.tmpdir(), 'bot-cookies.txt');
     await writeFile(file, content, 'utf8');
     return file;
   })());
 }
 
-interface RunResult { code: number | null; stderr: string; }
-function run(bin: string, args: string[]): Promise<RunResult> {
+interface RunResult { code: number | null; stderr: string; stdout: string; }
+function run(bin: string, args: string[], { keepStdout = false } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     const child = spawn(bin, args, { windowsHide: true });
     let stderr = '';
+    let stdout = '';
     child.stderr.on('data', (d) => { stderr += d.toString(); });
-    child.stdout.on('data', () => {});
+    child.stdout.on('data', (d) => { if (keepStdout) stdout += d.toString(); });
     const timer = setTimeout(() => { child.kill('SIGKILL'); }, RUN_TIMEOUT_MS);
-    child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, stderr: stderr + '\n' + e.message }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, stderr }); });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, stderr: stderr + '\n' + e.message, stdout }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, stderr, stdout }); });
   });
 }
 
 const tail = (s: string, n = 400) => s.trim().split('\n').slice(-4).join('\n').slice(-n);
+
+// Format/size options shared by every download.
+function downloadArgs(ffmpeg: string | null, cookies: string | null): string[] {
+  return [
+    '--no-progress', '--no-warnings', '--no-part',
+    '--max-filesize', MAX_BYTES,
+    // Prefer mp4/m4a so the result plays inline in Telegram, but don't *fail*
+    // when a platform only offers webm — just take the best available.
+    '-S', 'ext:mp4:m4a,res,br',
+    '--merge-output-format', 'mp4',
+    '--restrict-filenames',
+    '--retries', '3', '--socket-timeout', '20',
+    ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
+    ...(cookies ? ['--cookies', cookies] : []),
+  ];
+}
+
+// Map a failed run's stderr to the reaction-level reason the webhook reports.
+function failureReason(code: number | null, stderr: string): Omit<DownloadFail, 'dir'> {
+  if (/max.?filesize|larger than|too large|aborting due to/i.test(stderr)) return { ok: false, reason: 'too-big' };
+  if (/authentication|log ?in required|login required|account|cookies|rate.?limit|blocked|403|429/i.test(stderr)) {
+    return { ok: false, reason: 'auth', detail: tail(stderr) };
+  }
+  if (code !== 0) return { ok: false, reason: 'error', detail: tail(stderr) };
+  return { ok: false, reason: 'unsupported' };
+}
 
 /**
  * Download the media behind `url` into a fresh temp directory. The caller owns
@@ -138,18 +166,9 @@ export async function download(url: string): Promise<DownloadResult> {
   const args = [
     url,
     '-o', path.join(dir, '%(autonumber)03d.%(ext)s'),
-    '--no-progress', '--no-warnings', '--no-part',
     '--playlist-items', `1-${MAX_ITEMS}`,
-    '--max-filesize', MAX_BYTES,
     '--write-info-json',
-    // Prefer mp4/m4a so the result plays inline in Telegram, but don't *fail*
-    // when a platform only offers webm — just take the best available.
-    '-S', 'ext:mp4:m4a,res,br',
-    '--merge-output-format', 'mp4',
-    '--restrict-filenames',
-    '--retries', '3', '--socket-timeout', '20',
-    ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
-    ...(cookies ? ['--cookies', cookies] : []),
+    ...downloadArgs(ffmpeg, cookies),
   ];
 
   const { code, stderr } = await run(ytdlp, args);
@@ -162,15 +181,62 @@ export async function download(url: string): Promise<DownloadResult> {
     await enrichVideoDimensions(items, ffmpeg);
     return { ok: true, items, dir };
   }
+  return { ...failureReason(code, stderr), dir };
+}
 
-  if (/max.?filesize|larger than|too large|aborting due to/i.test(stderr)) {
-    return { ok: false, reason: 'too-big', dir };
+export type InfoResult = { ok: true; info: YtInfo } | Omit<DownloadFail, 'dir'>;
+
+/**
+ * Extract a post's metadata without downloading (`yt-dlp -J`). Posts with no
+ * video — photo slides — are kept rather than failing, so their image URLs
+ * (listed as thumbnails) can be fetched directly.
+ */
+export async function extractInfo(url: string, maxItems: number): Promise<InfoResult> {
+  const { ytdlp } = await prepareTools();
+  const cookies = await prepareCookies();
+  const { code, stderr, stdout } = await run(ytdlp, [
+    url, '-J', '--ignore-no-formats-error', '--no-warnings',
+    // Same format preference as the download, so the dimensions in the
+    // metadata match the file --load-info-json fetches.
+    '-S', 'ext:mp4:m4a,res,br',
+    '--playlist-items', `1-${maxItems}`,
+    '--retries', '3', '--socket-timeout', '20',
+    ...(cookies ? ['--cookies', cookies] : []),
+  ], { keepStdout: true });
+  if (code === 0 && stdout.trim()) {
+    try { return { ok: true, info: JSON.parse(stdout) as YtInfo }; } catch { /* fall through */ }
   }
-  if (/authentication|log ?in required|login required|account|cookies|rate.?limit|blocked|403|429/i.test(stderr)) {
-    return { ok: false, reason: 'auth', detail: tail(stderr), dir };
+  return failureReason(code === 0 ? 1 : code, stderr);
+}
+
+/**
+ * Download one video from already-extracted metadata (`--load-info-json`), so
+ * a carousel's videos cost no further requests to the platform. Saved as
+ * `<dir>/<stem>.<ext>`.
+ */
+export async function downloadFromInfo(info: YtInfo, dir: string, stem: string): Promise<MediaItem | Omit<DownloadFail, 'dir'>> {
+  const { ytdlp, ffmpeg } = await prepareTools();
+  const cookies = await prepareCookies();
+  const infoFile = path.join(dir, `${stem}.load.json`);
+  await writeFile(infoFile, JSON.stringify(info), 'utf8');
+
+  const { code, stderr } = await run(ytdlp, [
+    '--load-info-json', infoFile,
+    '-o', path.join(dir, `${stem}.%(ext)s`),
+    ...downloadArgs(ffmpeg, cookies),
+  ]);
+
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.startsWith(`${stem}.`));
+  const [item] = classifyFiles(names.map((n) => path.join(dir, n)));
+  if (!item) return failureReason(code, stderr);
+
+  if (item.kind === 'video') {
+    if (info.width) item.width = info.width;
+    if (info.height) item.height = info.height;
+    if (info.duration) item.duration = Math.round(info.duration);
+    await enrichVideoDimensions([item], ffmpeg);
   }
-  if (code !== 0) return { ok: false, reason: 'error', detail: tail(stderr), dir };
-  return { ok: false, reason: 'unsupported', dir };
+  return item;
 }
 
 // Fill in width/height/duration for each video from the sibling

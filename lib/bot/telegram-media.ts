@@ -70,20 +70,23 @@ function videoDims(item: MediaItem): Record<string, string> {
   return d;
 }
 
-async function sendSingle(chatId: number, item: MediaItem, replyTo?: number): Promise<boolean> {
+async function sendSingle(chatId: number, item: MediaItem, replyTo?: number, caption?: string): Promise<boolean> {
   const extra: Record<string, string> = item.kind === 'video' ? { supports_streaming: 'true', ...videoDims(item) } : {};
   return postForm(
     SINGLE_METHOD[item.kind],
-    { chat_id: String(chatId), ...extra, ...replyField(replyTo) },
+    { chat_id: String(chatId), ...extra, ...(caption ? { caption } : {}), ...replyField(replyTo) },
     { [SINGLE_FIELD[item.kind]]: await asFile(item.path) },
   );
 }
 
-async function sendGroup(chatId: number, items: MediaItem[], replyTo?: number): Promise<boolean> {
+async function sendGroup(chatId: number, items: MediaItem[], replyTo?: number, caption?: string): Promise<boolean> {
+  // An album's caption is the first item's caption; Telegram shows it under
+  // the whole group.
   const media = items.map((it, i) => ({
     type: it.kind === 'video' ? 'video' : 'photo',
     media: `attach://f${i}`,
     ...(it.kind === 'video' ? videoDims(it) : {}),
+    ...(i === 0 && caption ? { caption } : {}),
   }));
   const files: Record<string, File> = {};
   await Promise.all(items.map(async (it, i) => { files[`f${i}`] = await asFile(it.path); }));
@@ -99,25 +102,27 @@ const chunk = <T>(arr: T[], n: number): T[][] => {
 /**
  * Post the downloaded media back to the chat as a reply. Photos/videos go as a
  * single message or a media group (chunked at 10); GIFs are sent individually.
- * Returns true only if every send succeeded.
+ * The caption, if any, goes on the first message only. Returns true only if
+ * every send succeeded.
  */
-export async function postMedia(chatId: number, replyTo: number, items: MediaItem[]): Promise<boolean> {
+export async function postMedia(chatId: number, replyTo: number, items: MediaItem[], caption?: string): Promise<boolean> {
   if (!items.length) return false;
 
   const animations = items.filter((i) => i.kind === 'animation');
   const groupable = items.filter((i) => i.kind !== 'animation');
 
   let ok = true;
+  // Hand the caption to whichever send happens first, then drop it.
+  let pending = caption || undefined;
+  const take = () => { const c = pending; pending = undefined; return c; };
 
-  if (groupable.length === 1) {
-    ok = (await sendSingle(chatId, groupable[0], replyTo)) && ok;
-  } else if (groupable.length >= 2) {
-    for (const batch of chunk(groupable, GROUP_MAX)) {
-      ok = (await (batch.length === 1 ? sendSingle(chatId, batch[0], replyTo) : sendGroup(chatId, batch, replyTo))) && ok;
-    }
+  for (const batch of chunk(groupable, GROUP_MAX)) {
+    ok = (await (batch.length === 1
+      ? sendSingle(chatId, batch[0], replyTo, take())
+      : sendGroup(chatId, batch, replyTo, take()))) && ok;
   }
 
-  for (const gif of animations) ok = (await sendSingle(chatId, gif, replyTo)) && ok;
+  for (const gif of animations) ok = (await sendSingle(chatId, gif, replyTo, take())) && ok;
 
   return ok;
 }
