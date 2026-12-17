@@ -149,11 +149,14 @@ function downloadArgs(ffmpeg: string | null, cookies: string | null): string[] {
 export function failureReason(code: number | null, stderr: string): Omit<DownloadFail, 'dir'> {
   if (/max.?filesize|larger than|too large|aborting due to/i.test(stderr)) return { ok: false, reason: 'too-big' };
   // The post was read fine but holds nothing yt-dlp can download (a text or
-  // photo-only post). Checked before auth: post ids can contain 403/429.
+  // photo-only post). Not a failure.
   if (/no video could be found in this tweet|no media found|unsupported url:/i.test(stderr)) {
     return { ok: false, reason: 'unsupported', detail: tail(stderr) };
   }
-  if (/authentication|log ?in required|login required|account|cookies|rate.?limit|blocked|403|429/i.test(stderr)) {
+  // A login problem, i.e. YTDLP_COOKIES needs refreshing. Instagram answers a
+  // dead session with an HTML page where yt-dlp expects JSON. Blocked IPs and
+  // rate limits are not cookie problems and stay plain errors.
+  if (/authentication|log ?in required|cookies|\[instagram\].*failed to parse json.*<!doctype/i.test(stderr)) {
     return { ok: false, reason: 'auth', detail: tail(stderr) };
   }
   if (code !== 0) return { ok: false, reason: 'error', detail: tail(stderr) };

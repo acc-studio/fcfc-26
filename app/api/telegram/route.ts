@@ -5,13 +5,13 @@
 // and retries — download each one (yt-dlp, plus direct photo fetches for
 // Instagram/Reddit) and re-post it as native media, replied to the original.
 // Instagram/Reddit posts carry the opening of their caption; otherwise all
-// feedback is emoji reactions, never chat text.
+// feedback is emoji only (reactions, or a 🍪 reply for login problems).
 
 import { after } from 'next/server';
 import { extractLinks, hasEmbeddedVideo, type DetectedLink, type TgMessage } from '@/lib/bot/links';
 import { cleanup } from '@/lib/bot/ytdlp';
 import { fetchPost } from '@/lib/bot/fetch-post';
-import { postMedia, react } from '@/lib/bot/telegram-media';
+import { postMedia, react, replyEmoji } from '@/lib/bot/telegram-media';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -19,7 +19,10 @@ export const maxDuration = 300;
 // Reactions must come from Telegram's fixed allowed set (no 💙 or ❗ — see
 // ReactionTypeEmoji in the Bot API docs), so these are the closest allowed.
 const REACT_QUIET = '🤷'; // too large / nothing to fetch: expected, low-noise
-const REACT_ERROR = '🤨'; // genuine failure, e.g. expired cookies
+const REACT_ERROR = '🤨'; // genuine failure
+// Login rejected: YTDLP_COOKIES needs refreshing. 🍪 is not an allowed reaction,
+// so this one is sent as a reply.
+const REPLY_COOKIES = '🍪';
 const REACT_ALREADY_HAVE = '❤'; // message already carries the video
 
 // In-memory de-dupe of update_ids. We ack 200 unconditionally so Telegram won't
@@ -60,6 +63,10 @@ async function convertOne(chatId: number, messageId: number, link: DetectedLink)
     // A generic website usually just has no video — any other failure there is
     // the normal case, so stay silent rather than reacting to every link.
     if (link.platform === 'generic') return;
+    if (res.reason === 'auth') {
+      await replyEmoji(chatId, messageId, REPLY_COOKIES);
+      return;
+    }
     await react(chatId, messageId, res.reason === 'unsupported' ? REACT_QUIET : REACT_ERROR);
   } finally {
     await cleanup(res.dir);

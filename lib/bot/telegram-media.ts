@@ -46,7 +46,7 @@ async function postJson(method: string, body: Record<string, unknown>): Promise<
 }
 
 /**
- * A single emoji reaction on a message — the bot's only feedback channel. The
+ * A single emoji reaction on a message — the bot's main feedback channel. The
  * emoji must be in the Bot API's fixed ReactionTypeEmoji set.
  */
 export function react(chatId: number, messageId: number, emoji: string): Promise<boolean> {
@@ -54,6 +54,19 @@ export function react(chatId: number, messageId: number, emoji: string): Promise
     chat_id: chatId,
     message_id: messageId,
     reaction: [{ type: 'emoji', emoji }],
+  });
+}
+
+/**
+ * Reply to a message with a lone emoji, silently. For signals whose emoji
+ * Telegram does not allow as a reaction.
+ */
+export function replyEmoji(chatId: number, messageId: number, emoji: string): Promise<boolean> {
+  return postJson('sendMessage', {
+    chat_id: chatId,
+    text: emoji,
+    disable_notification: true,
+    reply_parameters: { message_id: messageId, allow_sending_without_reply: true },
   });
 }
 
