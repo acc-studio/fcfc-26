@@ -146,8 +146,13 @@ function downloadArgs(ffmpeg: string | null, cookies: string | null): string[] {
 }
 
 // Map a failed run's stderr to the reaction-level reason the webhook reports.
-function failureReason(code: number | null, stderr: string): Omit<DownloadFail, 'dir'> {
+export function failureReason(code: number | null, stderr: string): Omit<DownloadFail, 'dir'> {
   if (/max.?filesize|larger than|too large|aborting due to/i.test(stderr)) return { ok: false, reason: 'too-big' };
+  // The post was read fine but holds nothing yt-dlp can download (a text or
+  // photo-only post). Checked before auth: post ids can contain 403/429.
+  if (/no video could be found in this tweet|no media found|unsupported url:/i.test(stderr)) {
+    return { ok: false, reason: 'unsupported', detail: tail(stderr) };
+  }
   if (/authentication|log ?in required|login required|account|cookies|rate.?limit|blocked|403|429/i.test(stderr)) {
     return { ok: false, reason: 'auth', detail: tail(stderr) };
   }
@@ -195,15 +200,26 @@ export type InfoResult = { ok: true; info: YtInfo } | Omit<DownloadFail, 'dir'>;
 export async function extractInfo(url: string, maxItems: number): Promise<InfoResult> {
   const { ytdlp } = await prepareTools();
   const cookies = await prepareCookies();
-  const { code, stderr, stdout } = await run(ytdlp, [
+  const attempt = (jar: string | null) => run(ytdlp, [
     url, '-J', '--ignore-no-formats-error', '--no-warnings',
     // Same format preference as the download, so the dimensions in the
     // metadata match the file --load-info-json fetches.
     '-S', 'ext:mp4:m4a,res,br',
     '--playlist-items', `1-${maxItems}`,
     '--retries', '3', '--socket-timeout', '20',
-    ...(cookies ? ['--cookies', cookies] : []),
+    ...(jar ? ['--cookies', jar] : []),
   ], { keepStdout: true });
+
+  let { code, stderr, stdout } = await attempt(cookies);
+  // An expired Instagram login is worse than none: yt-dlp gets an HTML login
+  // page and gives up, even on public posts that need no login. Try those
+  // logged out before failing, and log it so the jar gets refreshed.
+  if (cookies && code !== 0) {
+    console.warn(`yt-dlp failed with cookies, retrying without (YTDLP_COOKIES may be expired): ${tail(stderr)}`);
+    const anon = await attempt(null);
+    // Keep the first error if both fail; it describes the logged-in attempt.
+    if (anon.code === 0) ({ code, stderr, stdout } = anon);
+  }
   if (code === 0 && stdout.trim()) {
     try { return { ok: true, info: JSON.parse(stdout) as YtInfo }; } catch { /* fall through */ }
   }

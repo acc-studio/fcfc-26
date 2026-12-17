@@ -51,6 +51,8 @@ async function convertOne(chatId: number, messageId: number, link: DetectedLink)
       if (!posted) await react(chatId, messageId, REACT_ERROR);
       return;
     }
+    // The reaction only says *that* it failed; keep the why for the Vercel logs.
+    console.error(`[tg] ${link.platform} failed (${res.reason}) ${link.url}: ${res.detail ?? 'no detail'}`);
     if (res.reason === 'too-big') {
       await react(chatId, messageId, REACT_QUIET);
       return;
